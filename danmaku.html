@@ -8,9 +8,12 @@
   .bullet{
     position:absolute;
     white-space:nowrap;
-    font-size:48px;
-    font-family: "Noto Sans JP", sans-serif;
-    text-shadow: 2px 2px 4px rgba(0,0,0,0.8);
+    font-size:calc(100vh / 12);
+    font-family: "Hiragino Kaku Gothic ProN", "ヒラギノ角ゴ ProN W3", "Noto Sans JP", sans-serif;
+    font-weight:700;
+    color:#fff;
+    -webkit-text-stroke:1px #000;
+    text-shadow:none;
     will-change: transform;
     transform: translateX(var(--start-x));
     animation: fly linear forwards;
@@ -66,8 +69,8 @@
       // ====== あなたの弾幕ロジック ======
       const speedPxPerSec = 320;
       const gapPx = 40;
-      const lineHeight = 56;
-      const maxLanes = 999;
+      const maxLanes = 12;
+      const laneSpacingRatio = 1.2; // 0.2 line gap between rows
       const laneState = [];
 
       function nowMs(){ return performance.now(); }
@@ -86,27 +89,36 @@
         return laneState.length - 1;
       }
 
+      function getLineMetrics(){
+        const h = stage.clientHeight || window.innerHeight || 720;
+        const lineHeightPx = h / maxLanes;
+        const laneStepPx = lineHeightPx * laneSpacingRatio;
+        return { lineHeightPx, laneStepPx };
+      }
+
       function spawn(text){
         log("spawn:", text);
 
         const W = stage.clientWidth;
-        // const H = stage.clientHeight; // 使ってないのでコメントアウト可
+        const { lineHeightPx, laneStepPx } = getLineMetrics();
 
         const tmp = document.createElement("div");
         tmp.className = "bullet";
         tmp.style.visibility = "hidden";
+        tmp.style.fontSize = `${lineHeightPx}px`;
         tmp.textContent = text;
         stage.appendChild(tmp);
         const w = tmp.getBoundingClientRect().width;
         tmp.remove();
 
         const lane = pickLane(w);
-        const top = lane * lineHeight;
+        const top = lane * laneStepPx;
         const durSec = (W + w) / speedPxPerSec;
 
         const el = document.createElement("div");
         el.className = "bullet";
         el.textContent = text;
+        el.style.fontSize = `${lineHeightPx}px`;
 
         el.style.setProperty("--top", `${top}px`);
         el.style.setProperty("--start-x", `${W}px`);
