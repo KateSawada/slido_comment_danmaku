@@ -1,0 +1,177 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<style>
+  html, body { margin:0; padding:0; background:transparent; overflow:hidden; }
+  #stage { position:relative; width:100vw; height:100vh; pointer-events:none; }
+  .bullet{
+    position:absolute;
+    white-space:nowrap;
+    font-size:48px;
+    font-family: "Noto Sans JP", sans-serif;
+    text-shadow: 2px 2px 4px rgba(0,0,0,0.8);
+    will-change: transform;
+    transform: translateX(var(--start-x));
+    animation: fly linear forwards;
+    animation-duration: var(--dur);
+    top: var(--top);
+  }
+  @keyframes fly {
+    from { transform: translateX(var(--start-x)); }
+    to   { transform: translateX(var(--end-x)); }
+  }
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<script>
+    (() => {
+      const stage = document.getElementById("stage");
+
+      // ====== 画面内ログ（OBSだとコンソール見づらいので） ======
+      const logBox = document.createElement("div");
+      logBox.style.cssText = [
+        "position:absolute","left:0","top:0","z-index:999999",
+        "max-width:100%","max-height:40%","overflow:auto",
+        "background:rgba(0,0,0,0.55)","color:white",
+        "font:14px/1.3 monospace","padding:8px","white-space:pre-wrap",
+        "pointer-events:none",
+        "display:none"
+      ].join(";");
+      stage.appendChild(logBox);
+
+      function log(...args){
+        const s = args.map(a => typeof a === "string" ? a : JSON.stringify(a)).join(" ");
+        console.log(...args);
+        logBox.textContent = (logBox.textContent + "\n" + s).split("\n").slice(-30).join("\n");
+      }
+      function warn(...args){
+        console.warn(...args);
+        log("[WARN]", ...args);
+      }
+      function err(...args){
+        console.error(...args);
+        log("[ERR]", ...args);
+      }
+
+      // ====== 例外が出ても落ちないように捕捉 ======
+      window.addEventListener("error", (e) => {
+        err("window.error:", e.message, "at", e.filename + ":" + e.lineno + ":" + e.colno);
+      });
+      window.addEventListener("unhandledrejection", (e) => {
+        err("unhandledrejection:", (e.reason && e.reason.message) ? e.reason.message : String(e.reason));
+      });
+
+      // ====== あなたの弾幕ロジック ======
+      const speedPxPerSec = 320;
+      const gapPx = 40;
+      const lineHeight = 56;
+      const maxLanes = 999;
+      const laneState = [];
+
+      function nowMs(){ return performance.now(); }
+
+      function pickLane(textWidthPx){
+        const t = nowMs();
+        for(let i=0;i<Math.min(laneState.length, maxLanes);i++){
+          const s = laneState[i];
+          const dtSec = (t - s.lastStartMs) / 1000.0;
+          if (dtSec > (s.lastWidthPx + gapPx) / speedPxPerSec) return i;
+        }
+        if (laneState.length < maxLanes) {
+          laneState.push({ lastStartMs: -1e18, lastWidthPx: 0 });
+          return laneState.length - 1;
+        }
+        return laneState.length - 1;
+      }
+
+      function spawn(text){
+        log("spawn:", text);
+
+        const W = stage.clientWidth;
+        // const H = stage.clientHeight; // 使ってないのでコメントアウト可
+
+        const tmp = document.createElement("div");
+        tmp.className = "bullet";
+        tmp.style.visibility = "hidden";
+        tmp.textContent = text;
+        stage.appendChild(tmp);
+        const w = tmp.getBoundingClientRect().width;
+        tmp.remove();
+
+        const lane = pickLane(w);
+        const top = lane * lineHeight;
+        const durSec = (W + w) / speedPxPerSec;
+
+        const el = document.createElement("div");
+        el.className = "bullet";
+        el.textContent = text;
+
+        el.style.setProperty("--top", `${top}px`);
+        el.style.setProperty("--start-x", `${W}px`);
+        el.style.setProperty("--end-x", `${-w}px`);
+        el.style.setProperty("--dur", `${durSec}s`);
+
+        stage.appendChild(el);
+        laneState[lane] = { lastStartMs: nowMs(), lastWidthPx: w };
+
+        el.addEventListener("animationend", () => el.remove());
+      }
+
+      // ====== WebSocket：状態表示＋自動再接続＋NDJSONバッファ ======
+      let ws = null;
+      let retryMs = 500;
+
+      function connect(){
+        try{
+          log("WebSocket connecting...");
+          ws = new WebSocket("ws://127.0.0.1:8765");
+
+          ws.onopen = () => {
+            log("WebSocket OPEN");
+            retryMs = 500;
+          };
+          ws.onclose = (ev) => {
+            warn("WebSocket CLOSE:", ev.code, ev.reason || "(no reason)");
+            scheduleReconnect();
+          };
+          ws.onerror = (ev) => {
+            // errorは情報薄いことが多いが一応出す
+            warn("WebSocket ERROR:", "see console");
+          };
+          ws.onmessage = (ev) => {
+            try{
+              log("WebSocket message received: ", ev.data);
+              let idx;
+              const obj = JSON.parse(ev.data);
+              log("WebSocket message processed: ", obj);
+              const text = (obj && typeof obj.text === "string") ? obj.text.trim() : "";
+              if (text) spawn(text);
+            } catch(e){
+                err("onmessage exception:", e.message || String(e));
+            }
+          };
+        } catch(e){
+          err("connect exception:", e.message || String(e));
+          scheduleReconnect();
+        }
+      }
+
+      function scheduleReconnect(){
+        if (ws) {
+          try { ws.close(); } catch {}
+          ws = null;
+        }
+        const wait = retryMs;
+        retryMs = Math.min(retryMs * 2, 5000);
+        log(`Reconnecting in ${wait}ms...`);
+        setTimeout(connect, wait);
+      }
+
+      connect();
+    })();
+    </script>
+
+</body>
+</html>

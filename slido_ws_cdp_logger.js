@@ -1,6 +1,8 @@
 import fs from "node:fs";
+import path from "node:path";
 import readline from "node:readline";
 import puppeteer from "puppeteer";
+import WebSocket, { WebSocketServer } from "ws";
 
 function ask(question) {
   const rl = readline.createInterface({
@@ -40,7 +42,49 @@ if (!url || !/^https?:\/\//.test(url)) {
   process.exit(1);
 }
 
-const OUT = `slido_newQuestion_${Date.now()}.ndjson`;
+const DEFAULT_WS_HOST = "127.0.0.1";
+const DEFAULT_WS_PORT = 8765;
+
+const wsHostInput = await ask(
+  `配信するWebSocketのホスト名 (Enterで ${DEFAULT_WS_HOST}): `
+);
+const wsPortInput = await ask(
+  `配信するWebSocketのポート番号 (Enterで ${DEFAULT_WS_PORT}): `
+);
+const wsHost = wsHostInput || DEFAULT_WS_HOST;
+const parsedPort = Number.parseInt(wsPortInput, 10);
+const wsPort = Number.isFinite(parsedPort) ? parsedPort : DEFAULT_WS_PORT;
+
+const wss = new WebSocketServer({ host: wsHost, port: wsPort });
+wss.on("listening", () => {
+  console.log(`コメント配信用WebSocket: ws://${wsHost}:${wsPort}`);
+});
+wss.on("connection", (socket) => {
+  socket.on("error", (err) =>
+    console.warn("WebSocket client error:", err.message)
+  );
+});
+wss.on("error", (err) => {
+  console.error("WebSocket server error:", err);
+  process.exitCode = 1;
+});
+
+function broadcastRecord(rec) {
+  if (!rec) return;
+  const data = JSON.stringify(rec);
+  for (const client of wss.clients) {
+    if (client.readyState !== WebSocket.OPEN) continue;
+    try {
+      client.send(data);
+    } catch (err) {
+      console.warn("WebSocket send error:", err.message);
+    }
+  }
+}
+
+const LOG_DIR = path.join(process.cwd(), "logs");
+fs.mkdirSync(LOG_DIR, { recursive: true });
+const OUT = path.join(LOG_DIR, `slido_newQuestion_${Date.now()}.ndjson`);
 const out = fs.createWriteStream(OUT, { flags: "a" });
 
 const browser = await puppeteer.launch({
@@ -99,6 +143,7 @@ cdp.on("Network.webSocketFrameReceived", (ev) => {
   };
 
   out.write(JSON.stringify(rec, null, 0) + "\n");
+  broadcastRecord(rec);
 });
 
 await page.goto(url, { waitUntil: "domcontentloaded" });
@@ -112,6 +157,9 @@ process.on("SIGINT", async () => {
   } catch {}
   try {
     await browser.close();
+  } catch {}
+  try {
+    wss.close();
   } catch {}
   process.exit(0);
 });
