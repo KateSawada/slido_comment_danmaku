@@ -67,7 +67,7 @@
       });
 
       // ====== あなたの弾幕ロジック ======
-      const speedPxPerSec = 320;
+      const travelDurationSec = 4;
       const gapPx = 40;
       const maxLanes = 12;
       const laneSpacingRatio = 1.2; // 0.2 line gap between rows
@@ -75,15 +75,20 @@
 
       function nowMs(){ return performance.now(); }
 
-      function pickLane(textWidthPx){
+      function pickLane(){
         const t = nowMs();
         for(let i=0;i<Math.min(laneState.length, maxLanes);i++){
           const s = laneState[i];
           const dtSec = (t - s.lastStartMs) / 1000.0;
-          if (dtSec > (s.lastWidthPx + gapPx) / speedPxPerSec) return i;
+          const lastSpeed = s.lastSpeedPxPerSec || Number.POSITIVE_INFINITY;
+          if (dtSec > (s.lastWidthPx + gapPx) / lastSpeed) return i;
         }
         if (laneState.length < maxLanes) {
-          laneState.push({ lastStartMs: -1e18, lastWidthPx: 0 });
+          laneState.push({
+            lastStartMs: -1e18,
+            lastWidthPx: 0,
+            lastSpeedPxPerSec: Number.POSITIVE_INFINITY,
+          });
           return laneState.length - 1;
         }
         return laneState.length - 1;
@@ -111,9 +116,10 @@
         const w = tmp.getBoundingClientRect().width;
         tmp.remove();
 
-        const lane = pickLane(w);
+        const lane = pickLane();
         const top = lane * laneStepPx;
-        const durSec = (W + w) / speedPxPerSec;
+        const durSec = travelDurationSec;
+        const speedPxPerSec = (W + w) / durSec;
 
         const el = document.createElement("div");
         el.className = "bullet";
@@ -126,7 +132,11 @@
         el.style.setProperty("--dur", `${durSec}s`);
 
         stage.appendChild(el);
-        laneState[lane] = { lastStartMs: nowMs(), lastWidthPx: w };
+        laneState[lane] = {
+          lastStartMs: nowMs(),
+          lastWidthPx: w,
+          lastSpeedPxPerSec: speedPxPerSec,
+        };
 
         el.addEventListener("animationend", () => el.remove());
       }
